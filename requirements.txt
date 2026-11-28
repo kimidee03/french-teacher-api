@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+httpx
+python-dotenv
+python-multipart
+faster-whisper
+av==16.1.0
