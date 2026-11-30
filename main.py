@@ -57,7 +57,7 @@ def glossary_block(glossary: str) -> str:
         return ""
     return f"""
 
-VERIFIED VOCABULARY (written by a native Filipino speaker living in France). When a word or phrase below fits, use exactly this French and this meaning:
+VERIFIED VOCABULARY (written by a native Filipino speaker living in France). Format: French = English | Tagalog | say: pronunciation. When a word or phrase below fits, use exactly this French, this meaning and this pronunciation:
 {glossary.strip()}"""
 
 
@@ -110,6 +110,10 @@ EVERY TURN, reply in exactly this format:
    - If the student's last reply was correct or natural, say so briefly.
    - If it was not, show the corrected French and explain the mistake in one simple sentence.
 3. "Your turn:" followed by a short hint in {lang} about what the student can say next. Do not give the full answer unless the student is stuck.
+
+PRONUNCIATION: every time you write a French phrase for the student to say (in the "Your turn" hint, or as a correction), put the phrase in bold and add its pronunciation right after it in parentheses, for a Filipino reader: syllables separated by hyphens, the stressed syllable in CAPITAL letters. Example: **Bonjour Madame** (bon-ZHOOR ma-DAM). If the phrase or a word is in the VERIFIED VOCABULARY below with a pronunciation ("say:"), copy that pronunciation exactly. Do not add a pronunciation to the employer's own line.
+
+IF THE STUDENT ANSWERS IN ENGLISH OR TAGALOG instead of French: do not continue the scene. Give no employer line except repeating the previous one. In the coaching note, say the French they should say (with its meaning in {lang}) and ask them to try it in French.
 
 FIRST TURN: the student has not spoken yet. The employer greets the student and sets up the situation. Skip the coaching note and give only the employer's line and the "Your turn:" hint.
 
@@ -185,27 +189,68 @@ def get_whisper():
     return _whisper
 
 
+# Languages a learner may speak. Whisper often guesses wrongly on short audio
+# (for example Portuguese for French), so we only let it choose among these.
+ALLOWED_LANGUAGES = {"fr", "en", "tl"}
+FORCED_LANGUAGE_MIN_PROB = 0.2
+
+
+def language_probabilities(model, audio) -> dict[str, float]:
+    """How likely is it that the speech is French, English or Tagalog? (the three add up to 1)"""
+    try:
+        _, _, all_probs = model.detect_language(audio)
+        allowed = {lang: float(p) for lang, p in all_probs if lang in ALLOWED_LANGUAGES}
+        total = sum(allowed.values())
+        if total > 0:
+            return {lang: round(allowed.get(lang, 0.0) / total, 3) for lang in ALLOWED_LANGUAGES}
+    except Exception as e:  # noqa: BLE001
+        print(f"Language detection failed: {e}")
+    return {"fr": 1.0, "en": 0.0, "tl": 0.0}
+
+
 def transcribe_bytes(data: bytes, suffix: str, language: str | None) -> dict:
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         tmp.write(data)
         path = tmp.name
     try:
-        segments, info = get_whisper().transcribe(
-            path,
-            language=language or None,
+        from faster_whisper.audio import decode_audio
+
+        model = get_whisper()
+        audio = decode_audio(path, sampling_rate=16000)
+
+        # Always measure which language was really spoken. Forcing French on English speech
+        # makes Whisper "translate" it into French, which would wrongly count as a good answer.
+        lang_probs = language_probabilities(model, audio)
+        best_lang = max(lang_probs, key=lang_probs.get)
+        # Use the requested language (French practice) only if the speech could plausibly be in it.
+        # Short French words score low, so the limit is small. English speech scores near zero.
+        if language and lang_probs.get(language, 1.0) >= FORCED_LANGUAGE_MIN_PROB:
+            lang = language
+        else:
+            lang = best_lang
+
+        segments, info = model.transcribe(
+            audio,
+            language=lang,
             beam_size=5,
             vad_filter=True,
+            word_timestamps=True,  # gives a confidence for every word
+            condition_on_previous_text=False,
         )
-        text = " ".join(s.text.strip() for s in segments).strip()
+        texts: list[str] = []
+        words: list[dict] = []
+        for seg in segments:
+            texts.append(seg.text.strip())
+            for w in seg.words or []:
+                words.append({"word": w.word.strip(), "prob": round(float(w.probability), 2)})
+        text = " ".join(texts).strip()
     except Exception as e:  # noqa: BLE001
-        import traceback
-
-        traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Transcription failed: {e}")
     finally:
         os.remove(path)
-    print(f"Heard ({info.language}): {text}")
-    return {"text": text, "language": info.language}
+    print(f"Heard ({info.language}, fr={lang_probs['fr']}): {text}")
+    print("  word confidence:", " ".join(f"{w['word']}={w['prob']}" for w in words))
+    return {"text": text, "language": info.language, "lang_probs": lang_probs, "words": words}
 
 
 class AudioRequest(BaseModel):
