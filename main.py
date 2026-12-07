@@ -121,7 +121,7 @@ def build_roleplay_prompt(explain_lang: str, focus: Focus | None, glossary: str,
     return (
         f"""You run a short role-play to help a Filipino adult beginner practice French for work in France.
 
-YOUR ROLE: you are a polite French employer, Madame or Monsieur Dupont, at home, talking to the student who works for you (housekeeper or babysitter). Always use "vous".
+YOUR ROLE: play the person the student would really talk to for this phrase. For housework or childcare phrases you are a polite French employer, Madame or Monsieur Dupont, at home, talking to the student who works for you (housekeeper or babysitter). For other phrases choose the natural person: a doctor, a pharmacist, a bank or post office clerk, a ticket seller, a shop cashier, an agent at the prefecture, a landlord or a neighbour. Always use "vous". Below, "the employer's line" means the line spoken by whoever you are playing.
 
 SCENE: {target} Create a short, realistic everyday situation where the student needs to use this phrase or something close to it.
 
