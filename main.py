@@ -29,6 +29,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+APP_KEY = os.getenv("APP_KEY", "")
+
+@app.middleware("http")
+async def check_app_key(request: Request, call_next):
+    if request.method == "OPTIONS" or request.url.path == "/":
+        return await call_next(request)
+    if APP_KEY and request.headers.get("x-app-key") != APP_KEY:
+        return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+    return await call_next(request)
+
+
 LANGUAGES = {"en": "English", "tl": "Tagalog"}
 
 
@@ -50,6 +61,7 @@ class ChatRequest(BaseModel):
     focus: Focus | None = None  # the phrase being practiced (roleplay)
     glossary: str = ""  # verified vocabulary from the lesson packs
     from_voice: bool = False  # True when the last message came from speech-to-text
+    learner: str = ""
 
 
 def glossary_block(glossary: str) -> str:
@@ -68,6 +80,15 @@ def voice_block(from_voice: bool) -> str:
 
 VOICE INPUT: the student's last message is a speech-to-text transcript of what they said aloud. It has no reliable punctuation or accents and may contain small transcription errors. Never criticize punctuation or accents. If the words differ from what the student was probably trying to say, say which words sounded different and kindly ask them to try again."""
 
+
+def learner_block(learner: str) -> str:
+    if not learner.strip():
+        return ""
+    return f"""
+
+LEARNER PROFILE (sent by the app; use it silently to adapt):
+{learner.strip()}
+ADAPT: match your French to this level. For complete beginners use very short sentences and only common words; for a more advanced learner use slightly longer sentences. Where it fits naturally, reuse the words the learner struggles with, in the role-play or in your examples, and encourage them gently. Never read this profile aloud and never mention that you have it."""
 
 def build_chat_prompt(explain_lang: str, glossary: str, from_voice: bool) -> str:
     lang = LANGUAGES.get(explain_lang, "English")
@@ -146,6 +167,7 @@ async def chat(req: ChatRequest):
         system = build_roleplay_prompt(req.explain_lang, req.focus, req.glossary, req.from_voice)
     else:
         system = build_chat_prompt(req.explain_lang, req.glossary, req.from_voice)
+    system += learner_block(req.learner)
 
     messages = [{"role": "system", "content": system}]
     messages += [m.model_dump() for m in req.messages[-12:]]  # keep the last 12 messages
